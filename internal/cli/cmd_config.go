@@ -83,7 +83,7 @@ func repoEntries(env *Env, repo string) []configEntry {
 }
 
 func addConfig(a *app, root *cobra.Command) {
-	var repoFlag string
+	var repoFlag, wtFlag string
 	cfgCmd := &cobra.Command{
 		Use:     "config",
 		Short:   "Show or change settings (list, get, set, path)",
@@ -92,11 +92,15 @@ func addConfig(a *app, root *cobra.Command) {
 
 Global settings live in ~/.config/lts/config ($LTS_CONFIG_DIR overrides the
 directory); per-repo settings live in <workspace>/.lts.conf. Both are the
-same files the TUI's Settings screen edits.
+same files the TUI's Settings screen edits. One setting is per worktree
+(-w <target>): AI_CLI_ARGS, extra arguments appended to AI_CLI_COMMAND
+whenever that worktree is opened in AI-CLI mode — it is stored with the
+worktree and removed with it.
 
   lts config [list]           every setting (global + each repo)
   lts config get KEY [-r R]   one value, printed alone
   lts config set KEY VAL [-r R]  validate and save
+  lts config get|set AI_CLI_ARGS [VAL] -w <target>   one worktree's AI CLI arguments
   lts config path             config file locations
 
 Per-repo keys (with -r): ` + strings.Join(config.RepoKeyNames(), ", ") + exitCodesHelp(ExitNotFound),
@@ -104,11 +108,14 @@ Per-repo keys (with -r): ` + strings.Join(config.RepoKeyNames(), ", ") + exitCod
   lts config get PACKAGE_MANAGER
   lts config get BASIS_BRANCH -r core
   lts config set COPY_MCP_JSON true
-  lts config set BASIS_BRANCH dev -r erp`,
+  lts config set BASIS_BRANCH dev -r erp
+  lts config set AI_CLI_ARGS -w feat/login --value "--resume 1f0c…"
+  lts config set AI_CLI_ARGS "" -w feat/login      # clear`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error { return a.configList(repoFlag) },
 	}
 	cfgCmd.PersistentFlags().StringVarP(&repoFlag, "repo", "r", "", "per-repo setting for this repo")
+	cfgCmd.PersistentFlags().StringVarP(&wtFlag, "worktree", "w", "", "per-worktree setting (AI_CLI_ARGS) for this worktree: branch, folder, id or path")
 
 	cfgCmd.AddCommand(&cobra.Command{
 		Use:   "list",
@@ -121,6 +128,12 @@ Per-repo keys (with -r): ` + strings.Join(config.RepoKeyNames(), ", ") + exitCod
 		Short: "Print one setting's effective value",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if wtFlag != "" && repoFlag != "" {
+				return usageErr("use -r or -w, not both")
+			}
+			if wtFlag != "" {
+				return a.configGetWorktree(wtFlag, args[0])
+			}
 			return a.configGet(args[0], repoFlag)
 		},
 	})
@@ -140,7 +153,7 @@ Per-repo keys (with -r): ` + strings.Join(config.RepoKeyNames(), ", ") + exitCod
 			return nil
 		},
 	})
-	addConfigSet(a, cfgCmd, &repoFlag)
+	addConfigSet(a, cfgCmd, &repoFlag, &wtFlag)
 	root.AddCommand(cfgCmd)
 }
 
@@ -230,6 +243,10 @@ func (a *app) configGet(key, repo string) error {
 		e := unknownKeyErr(key, false)
 		if _, isRepoKey := config.LookupRepoKey(key); isRepoKey {
 			e.withHint("%s is a per-repo setting — add -r <repo>", strings.ToUpper(key))
+		}
+		if strings.EqualFold(strings.TrimSpace(key), worktreeKeyAIArgs) {
+			e.Suggestions = nil
+			e.withHint("%s is a per-worktree setting — add -w <target>", worktreeKeyAIArgs)
 		}
 		return e
 	}

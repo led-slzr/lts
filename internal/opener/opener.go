@@ -41,6 +41,9 @@ type Options struct {
 	Multiplexer     string // "tmux" = session per worktree; anything else = plain
 	TmuxAIPaneWidth int    // AI pane width % (20–90; 0 = default 50)
 	TmuxRightPanes  int    // stacked panes in the right column (1–3; 0 = 1)
+	// AIArgs, when non-nil, replaces the worktree's stored AI_CLI_ARGS for
+	// this open (see EffectiveAICommand). Worktree opens only.
+	AIArgs *string
 }
 
 // tmuxEnabled reports whether opens should go through tmux sessions.
@@ -78,12 +81,16 @@ func OpenWorktree(path string, mode ClickUsage, o Options) error {
 	case ClickIDE:
 		return openIDE(path, o.IDECommand)
 	case ClickAICli:
+		o.AICliCommand = EffectiveAICommand(path, o)
 		if o.tmuxEnabled() {
 			return openTmux(path, o, true)
 		}
 		return openAICli(path, o.AICliCommand, o.Terminal)
 	case ClickTerminal:
 		if o.tmuxEnabled() {
+			// A session created here still starts the AI pane with the
+			// worktree's own arguments
+			o.AICliCommand = EffectiveAICommand(path, o)
 			return openTmux(path, o, false)
 		}
 		return openTerminal(path, o.Terminal)
@@ -130,11 +137,13 @@ func openAICli(path, aiCliCommand, terminal string) error {
 	if aiCliCommand == "" {
 		return fmt.Errorf("no AI CLI configured — set one in Settings")
 	}
-	parts := strings.Fields(aiCliCommand)
-	if len(parts) == 0 {
+	// Whitespace inside quoted arguments must survive, so the command is
+	// passed through as written (EffectiveAICommand already normalized the
+	// configured part)
+	fullCmd := strings.TrimSpace(aiCliCommand)
+	if fullCmd == "" {
 		return fmt.Errorf("empty AI CLI command")
 	}
-	fullCmd := strings.Join(parts, " ")
 
 	// Open a new tab in the configured terminal and run the AI CLI command
 	// (the working directory is handled per-terminal)
@@ -179,6 +188,8 @@ func openTerminalWithCommand(path, terminal, command string) error {
 		typed = "clear"
 	}
 	typed = fmt.Sprintf("cd '%s' && %s", path, typed)
+	// typedAS is the same line embedded in an AppleScript string literal
+	typedAS := appleScriptEscape(typed)
 
 	switch terminal {
 	case "ghostty":
@@ -194,7 +205,7 @@ func openTerminalWithCommand(path, terminal, command string) error {
 					keystroke "%s"
 					key code 36
 				end tell
-			end tell`, typed)
+			end tell`, typedAS)
 			cmd := exec.Command("osascript", "-e", script)
 			return cmd.Start()
 		}
@@ -213,7 +224,7 @@ func openTerminalWithCommand(path, terminal, command string) error {
 					write text "%s"
 				end tell
 			end tell
-		end tell`, typed)
+		end tell`, typedAS)
 		cmd := exec.Command("osascript", "-e", script)
 		return cmd.Start()
 
@@ -245,7 +256,7 @@ func openTerminalWithCommand(path, terminal, command string) error {
 				tell application "System Events" to tell process "Terminal" to keystroke "t" using command down
 				delay 0.2
 				do script "%s" in front window
-			end tell`, typed)
+			end tell`, typedAS)
 			cmd := exec.Command("osascript", "-e", script)
 			return cmd.Start()
 		}

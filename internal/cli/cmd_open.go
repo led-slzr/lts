@@ -16,7 +16,7 @@ func init() { register(addOpen) }
 
 func addOpen(a *app, root *cobra.Command) {
 	var ide, ai, term, dryRun bool
-	var with, member string
+	var with, member, aiArgs string
 	var repoFlag []string
 	cmd := &cobra.Command{
 		Use:     "open [target] [--ide | --ai | --terminal]",
@@ -35,11 +35,20 @@ persistent tmux session (created on first open), so an AI conversation
 survives closing the window. --member <repo> opens one mono-group member
 instead of the whole group (--ai / --terminal start in that member).
 
+AI CLI arguments: --ai-args "<args>" appends extra arguments to
+AI_CLI_COMMAND for this open only (e.g. a session id or an initial prompt).
+To make them stick for one worktree — so every later open, the TUI included,
+uses them — save them: lts config set AI_CLI_ARGS -w <target> --value "<args>".
+--ai-args wins over the saved value; --ai-args "" ignores it once. With
+tmux, arguments apply when the worktree's session is first created.
+
 Useful for agents handing work back: "the fix is ready — lts open feat/x --ide".` + targetHelp + exitCodesHelp(ExitNotFound),
 		Example: `  lts open --ide                    # the worktree you're in
   lts open feat/login --ai
   lts open feat/integration -r core,erp --terminal --member erp
-  lts open feat/login --with terminal --dry-run --json`,
+  lts open feat/login --with terminal --dry-run --json
+  lts open feat/login --ai --ai-args "--resume 1f0c…"
+  lts open feat/login --ai --ai-args '"fix the failing login test"' `,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			n := 0
@@ -94,6 +103,16 @@ Useful for agents handing work back: "the fix is ready — lts open feat/x --ide
 				}
 			}
 			o := openerOpts(&env.Cfg)
+			aiArgsSet := cmd.Flags().Changed("ai-args")
+			if aiArgsSet {
+				if usage != opener.ClickAICli {
+					return usageErr("--ai-args only applies to AI CLI opens").withHint("add --ai")
+				}
+				if err := opener.ValidateAIArgs(aiArgs); err != nil {
+					return usageErr("%s", err.Error())
+				}
+				o.AIArgs = &aiArgs
+			}
 			program, key := "", ""
 			switch usage {
 			case opener.ClickIDE:
@@ -120,6 +139,20 @@ Useful for agents handing work back: "the fix is ready — lts open feat/x --ide
 				tmux = false
 			}
 			res := map[string]any{"id": t.ID(), "path": path, "mode": mode, "program": program, "config_key": key, "tmux": tmux, "dry_run": dryRun}
+			if usage == opener.ClickAICli {
+				// What actually runs: AI_CLI_COMMAND + this worktree's arguments
+				full := opener.EffectiveAICommand(path, o)
+				res["command"] = full
+				res["ai_args"] = strings.TrimSpace(strings.TrimPrefix(full, strings.Join(strings.Fields(program), " ")))
+				src := "none"
+				switch {
+				case aiArgsSet:
+					src = "flag"
+				case opener.WorktreeAIArgs(path) != "":
+					src = "worktree"
+				}
+				res["ai_args_source"] = src
+			}
 			if tmux {
 				res["tmux_session"] = opener.SessionName(path)
 			}
@@ -148,6 +181,7 @@ Useful for agents handing work back: "the fix is ready — lts open feat/x --ide
 	fl.BoolVar(&term, "terminal", false, "open a shell in a terminal")
 	fl.StringVar(&with, "with", "", "mode by name: ide | ai | terminal (default: CLICK_USAGE)")
 	fl.StringVar(&member, "member", "", "mono group: open just this member repo's worktree")
+	fl.StringVar(&aiArgs, "ai-args", "", "extra arguments for the AI CLI on this open (overrides the worktree's AI_CLI_ARGS)")
 	fl.BoolVar(&dryRun, "dry-run", false, "show what would be opened")
 	fl.StringSliceVarP(&repoFlag, "repo", "r", nil, "disambiguate by repo")
 	root.AddCommand(cmd)
