@@ -109,6 +109,11 @@ ORCHESTRATING PARALLEL WORKERS
     (state_changed with --status).
   • The TUI and the CLI share the same locks: while a human works a repo in
     the TUI your commands get "busy" (and vice versa) — use --wait.
+  • Hand a task to an AI session: lts open X --ai --ai-args '<args>'
+    appends arguments to AI_CLI_COMMAND for that open (a session id, an
+    initial prompt). Pin the worktree to that conversation with
+      lts config set AI_CLI_ARGS -w X --value '<args>'
+    so every later open — the TUI included — continues it.
   • After merge: lts cleanup-merged --yes removes finished worktrees.
 
 ENVIRONMENT

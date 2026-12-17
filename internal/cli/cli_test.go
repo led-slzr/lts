@@ -544,3 +544,90 @@ func TestHibernateGuards(t *testing.T) {
 		t.Fatalf("manual mode with live worktrees must refuse, got %d", code)
 	}
 }
+
+func TestWorktreeAIArgs(t *testing.T) {
+	f := newFixture(t, "core")
+	if _, _, code := f.run("create", "feat/a", "-r", "core", "--no-install"); code != 0 {
+		t.Fatal("create failed")
+	}
+	// Global and per-repo scopes point at -w
+	if _, errs, code := f.run("config", "set", "AI_CLI_ARGS", "x"); code != ExitNotFound || !strings.Contains(errs, "-w") {
+		t.Fatalf("global set should hint -w: %d %s", code, errs)
+	}
+	if _, _, code := f.run("config", "set", "BASIS_BRANCH", "main", "-w", "feat/a"); code != ExitNotFound {
+		t.Fatalf("non-worktree key with -w should be not-found, got %d", code)
+	}
+	if _, _, code := f.run("config", "set", "AI_CLI_ARGS", "x", "-w", "feat/a", "-r", "core"); code != ExitUsage {
+		t.Fatalf("-r with -w should be a usage error, got %d", code)
+	}
+	if _, _, code := f.run("config", "set", "AI_CLI_ARGS", "x", "-w", "feat/nope"); code != ExitNotFound {
+		t.Fatalf("unknown worktree should be not-found, got %d", code)
+	}
+	// dry-run saves nothing
+	if m, code := f.runJSON("config", "set", "AI_CLI_ARGS", "-w", "feat/a", "--dry-run", "--value", "--resume abc"); code != 0 || m["dry_run"] != true {
+		t.Fatalf("dry-run: %d %v", code, m)
+	}
+	if out, _, _ := f.run("config", "get", "AI_CLI_ARGS", "-w", "feat/a"); strings.TrimSpace(out) != "" {
+		t.Fatalf("dry-run saved %q", out)
+	}
+	m, code := f.runJSON("config", "set", "AI_CLI_ARGS", "-w", "feat/a", "--value", `--resume abc "two words"`)
+	if code != 0 || m["scope"] != "worktree" || m["id"] != "core-lts/feat-a" || m["previous"] != "" {
+		t.Fatalf("set: %d %v", code, m)
+	}
+	if out, _, _ := f.run("config", "get", "AI_CLI_ARGS", "-w", "core-lts/feat-a"); strings.TrimSpace(out) != `--resume abc "two words"` {
+		t.Fatalf("get: %q", out)
+	}
+	wt := filepath.Join(f.ws, "core-lts", "feat-a")
+	if st := gitT(t, wt, "status", "--porcelain"); strings.TrimSpace(st) != "" {
+		t.Fatalf("saving args dirtied the worktree: %s", st)
+	}
+	if _, _, code := f.run("config", "set", "AI_CLI_ARGS", "x", "-w", "feat/a", "--value", "y"); code != ExitUsage {
+		t.Fatalf("VALUE plus --value should be a usage error, got %d", code)
+	}
+	if _, _, code := f.run("config", "set", "-w", "feat/a", "--", "AI_CLI_ARGS", "--resume viadash"); code != 0 {
+		t.Fatalf("-- form failed: %d", code)
+	}
+	if out, _, _ := f.run("config", "get", "AI_CLI_ARGS", "-w", "feat/a"); strings.TrimSpace(out) != "--resume viadash" {
+		t.Fatalf("-- form saved %q", out)
+	}
+	f.run("config", "set", "AI_CLI_ARGS", "-w", "feat/a", "--value", `--resume abc "two words"`)
+	if _, _, code := f.run("config", "set", "AI_CLI_ARGS", "a\nb", "-w", "feat/a"); code != ExitUsage {
+		t.Fatalf("newline should be a usage error, got %d", code)
+	}
+
+	// open: --ai-args only with AI mode
+	if _, _, code := f.run("open", "feat/a", "--ide", "--ai-args", "x", "--dry-run"); code != ExitUsage {
+		t.Fatalf("--ai-args with --ide should be a usage error, got %d", code)
+	}
+	if _, _, code := f.run("create", "feat/b", "-r", "core", "--no-install", "--open", "ide", "--ai-args", "x", "--dry-run"); code != ExitUsage {
+		t.Fatalf("create --ai-args without --open ai should be a usage error, got %d", code)
+	}
+	script := filepath.Join(t.TempDir(), "ai.sh")
+	os.WriteFile(script, []byte("#!/bin/sh\n"), 0755)
+	if _, _, code := f.run("config", "set", "AI_CLI_COMMAND", script); code != 0 {
+		t.Fatal("config set AI_CLI_COMMAND failed")
+	}
+	m, code = f.runJSON("open", "feat/a", "--ai", "--dry-run")
+	if code != 0 {
+		t.Skipf("no terminal available here (%v)", m["error"])
+	}
+	if m["ai_args"] != `--resume abc "two words"` || m["ai_args_source"] != "worktree" || m["command"] != script+` --resume abc "two words"` {
+		t.Fatalf("stored args not applied: %v", m)
+	}
+	m, _ = f.runJSON("open", "feat/a", "--ai", "--ai-args", "--session-id 9", "--dry-run")
+	if m["ai_args"] != "--session-id 9" || m["ai_args_source"] != "flag" {
+		t.Fatalf("flag should win: %v", m)
+	}
+	m, _ = f.runJSON("open", "feat/a", "--ai", "--ai-args", "", "--dry-run")
+	if m["ai_args"] != "" || m["command"] != script {
+		t.Fatalf("empty flag should ignore stored args: %v", m)
+	}
+	// clearing
+	if _, _, code := f.run("config", "set", "AI_CLI_ARGS", "", "-w", "feat/a"); code != 0 {
+		t.Fatal("clear failed")
+	}
+	m, _ = f.runJSON("open", "feat/a", "--ai", "--dry-run")
+	if m["ai_args"] != "" || m["ai_args_source"] != "none" {
+		t.Fatalf("cleared args still applied: %v", m)
+	}
+}

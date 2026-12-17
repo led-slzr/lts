@@ -30,6 +30,8 @@ type createFlags struct {
 	noCopyMCP bool
 	noSetup   bool
 	open      string
+	aiArgs    string
+	aiArgsSet bool
 	reuse     bool
 	dryRun    bool
 }
@@ -87,6 +89,15 @@ existing path with exit 0 (safe to retry).` + exitCodesHelp(ExitNotFound, ExitGu
   cd "$(lts create feat/x -r core --reuse -q)"`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			f.aiArgsSet = cmd.Flags().Changed("ai-args")
+			if f.aiArgsSet {
+				if u, err := parseUsage(f.open); f.open == "" || err != nil || u != opener.ClickAICli {
+					return usageErr("--ai-args needs --open ai")
+				}
+				if err := opener.ValidateAIArgs(f.aiArgs); err != nil {
+					return usageErr("%s", err.Error())
+				}
+			}
 			return a.runCreate(cmd, args[0], append(splitRepoFlag(f.repos), args[1:]...), f)
 		},
 	}
@@ -102,6 +113,7 @@ existing path with exit 0 (safe to retry).` + exitCodesHelp(ExitNotFound, ExitGu
 	fl.BoolVar(&f.noCopyMCP, "no-copy-mcp", false, "don't copy .mcp.json files")
 	fl.BoolVar(&f.noSetup, "no-setup", false, "skip the repo's SETUP_SCRIPT")
 	fl.StringVar(&f.open, "open", "", "open the result afterwards: ide | ai | terminal")
+	fl.StringVar(&f.aiArgs, "ai-args", "", "with --open ai: extra arguments for the AI CLI on this first open")
 	fl.BoolVar(&f.reuse, "reuse", false, "if the worktree already exists, return it (exit 0) instead of exit 7")
 	fl.BoolVar(&f.dryRun, "dry-run", false, "print the plan (including main-checkout side effects); change nothing")
 	cmd.MarkFlagsMutuallyExclusive("install", "no-install")
@@ -518,7 +530,11 @@ func (a *app) emitCreate(env *Env, branch string, mono bool, created []createdWT
 		if usage == opener.ClickIDE && len(created) > 0 && created[0].WorkspaceFile != "" {
 			target = created[0].WorkspaceFile
 		}
-		if err := opener.OpenWorktree(target, usage, openerOpts(&env.Cfg)); err != nil {
+		oo := openerOpts(&env.Cfg)
+		if f.aiArgsSet {
+			oo.AIArgs = &f.aiArgs
+		}
+		if err := opener.OpenWorktree(target, usage, oo); err != nil {
 			a.out.Warn("could not open %s: %v", target, err)
 		}
 	}

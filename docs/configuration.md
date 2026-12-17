@@ -57,6 +57,20 @@ Changes save immediately and reach a running TUI. Saves merge with what other LT
 | `TMUX_AI_PANE_WIDTH` | `50` | `20`–`90` | AI pane width as percent of the tmux window |
 | `TMUX_RIGHT_PANES` | `1` | `1`, `2`, `3` | Stacked shell panes in the right tmux column |
 
+## Per-worktree setting
+
+| Key | Default | What it does |
+|---|---|---|
+| `AI_CLI_ARGS` | empty | Extra arguments appended to `AI_CLI_COMMAND` whenever this one worktree is opened in AI-CLI mode, from the CLI or the TUI |
+
+```sh
+lts config set AI_CLI_ARGS -w feat/login --value "--resume 1f0c…"   # pin the worktree to one AI conversation
+lts config get AI_CLI_ARGS -w feat/login
+lts config set AI_CLI_ARGS "" -w feat/login                         # clear
+```
+
+`--value` is for values that start with a dash. The setting is stored with the worktree (in its private git directory, or in `.lts-ai-args` for a mono group) and goes away when the worktree is deleted. `lts open --ai --ai-args '<args>'` overrides it for one open. With `TERMINAL_MULTIPLEXER=tmux` the arguments apply when the worktree's session is first created.
+
 **Package manager `auto`** reads each repo's corepack `packageManager` field, then its lockfiles (pnpm › bun › yarn › npm), so mixed workspaces need no setup.
 
 **tmux.** With `TERMINAL_MULTIPLEXER=tmux`, AI CLI and Terminal opens share one session per worktree: the AI CLI on the left, `TMUX_RIGHT_PANES` shell panes on the right, sized by `TMUX_AI_PANE_WIDTH`. Layout changes apply on the next open, without touching running processes.

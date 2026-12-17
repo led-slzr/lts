@@ -6,7 +6,7 @@
 
 **Git worktrees for every repo in your workspace — one TUI for you, one CLI for your agents.**
 
-![version](https://img.shields.io/badge/version-3.2.0-3fb950)
+![version](https://img.shields.io/badge/version-3.3.0-3fb950)
 ![platforms](https://img.shields.io/badge/macOS%20%7C%20Linux-informational)
 ![go](https://img.shields.io/badge/Go-1.26%2B-00add8)
 ![license](https://img.shields.io/badge/license-MIT-lightgrey)

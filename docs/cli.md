@@ -74,7 +74,7 @@ Global flags: `--dir`, `--json`, `-q/--quiet`, `--verbose`, `--no-color`, `--no-
 | Command | |
 |---|---|
 | `lts create <branch> -r <repo>[,<repo>…]` | a worktree, or a mono group for several repos. `--basis BR` or `--basis api=dev,web=main`, `--lts-root DIR`, `--no-install`, `--no-copy-env`, `--copy-mcp`, `--no-setup`, `--open ide\|ai\|terminal`, `--reuse`, `--dry-run` |
-| `lts open [target]` | open it like a TUI click: `--ide`, `--ai`, `--terminal` (or `--with MODE`; default = the TUI's click mode). `--member` |
+| `lts open [target]` | open it like a TUI click: `--ide`, `--ai`, `--terminal` (or `--with MODE`; default = the TUI's click mode). `--member`, `--ai-args '<args>'` (extra AI CLI arguments for this open) |
 | `lts rebase [target]` | onto the basis branch; a group rebases every member (`--member` for one). `--refresh`, `--no-install`, `--dry-run` |
 | `lts rename [target] <new-branch>` | branch, folder, workspace file and tmux session. `--remote`, `--dry-run` |
 | `lts refresh [repo…]` | fetch and fast-forward each basis branch. `--due` = only repos past `AUTO_REFRESH`, `--dry-run` |

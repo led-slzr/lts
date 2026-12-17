@@ -14,11 +14,12 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func addConfigSet(a *app, parent *cobra.Command, repoFlag *string) {
+func addConfigSet(a *app, parent *cobra.Command, repoFlag, wtFlag *string) {
 	var dryRun bool
+	var valueFlag string
 	cmd := &cobra.Command{
 		Use:   "set KEY VALUE",
-		Short: "Validate and save one setting (global, or per-repo with -r)",
+		Short: "Validate and save one setting (global, per-repo with -r, per-worktree with -w)",
 		Long: `Validate VALUE with the same rules as the TUI Settings screen and save it.
 
 Without -r the key is global (~/.config/lts/config). With -r <repo> it is a
@@ -27,13 +28,40 @@ per-repo key in <workspace>/.lts.conf: ` + strings.Join(config.RepoKeyNames(), "
 Booleans accept true/false/on/off/yes/no. BASIS_BRANCH must exist in the
 repo (locally or on origin). LTS_ROOT must be an absolute directory and can
 only change while the repo has no worktrees (they would become invisible).
-Pass an empty string ("") to reset optional values.` + exitCodesHelp(ExitNotFound, ExitGuard),
+Pass an empty string ("") to reset optional values.
+
+With -w <target> the key is per worktree. The only one is AI_CLI_ARGS: extra
+arguments appended to AI_CLI_COMMAND whenever that worktree is opened in
+AI-CLI mode (CLI, TUI, or when its tmux session is created) — e.g. pin it to
+one AI conversation. Stored with the worktree; "" clears it.
+
+A VALUE that starts with a dash would be read as a flag: pass it with
+--value instead (lts config set AI_CLI_ARGS -w feat/x --value "--resume ID"),
+or put -- before KEY.` + exitCodesHelp(ExitNotFound, ExitGuard),
 		Example: `  lts config set PACKAGE_MANAGER pnpm
   lts config set COPY_MCP_JSON on
   lts config set SETUP_SCRIPT "pnpm --filter shared build" -r core
-  lts config set LTS_ROOT ~/worktrees -r erp`,
-		Args: cobra.ExactArgs(2),
+  lts config set LTS_ROOT ~/worktrees -r erp
+  lts config set AI_CLI_ARGS -w feat/login --value "--resume 1f0c…"`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("value") {
+				if len(args) != 1 {
+					return usageErr("with --value, give only KEY")
+				}
+				return nil
+			}
+			return cobra.ExactArgs(2)(cmd, args)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("value") {
+				args = []string{args[0], valueFlag}
+			}
+			if *wtFlag != "" && *repoFlag != "" {
+				return usageErr("use -r or -w, not both")
+			}
+			if *wtFlag != "" {
+				return a.configSetWorktree(*wtFlag, args[0], args[1], dryRun)
+			}
 			if *repoFlag != "" {
 				return a.configSetRepo(*repoFlag, args[0], args[1], dryRun)
 			}
@@ -41,6 +69,7 @@ Pass an empty string ("") to reset optional values.` + exitCodesHelp(ExitNotFoun
 		},
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "validate only; save nothing")
+	cmd.Flags().StringVar(&valueFlag, "value", "", "the VALUE, for values that start with a dash")
 	parent.AddCommand(cmd)
 }
 
@@ -50,6 +79,10 @@ func (a *app) configSetGlobal(key, value string, dryRun bool) error {
 		if _, isRepo := config.LookupRepoKey(key); isRepo {
 			e.Suggestions = nil
 			e.withHint("%s is a per-repo setting — add -r <repo>", strings.ToUpper(key))
+		}
+		if strings.EqualFold(strings.TrimSpace(key), worktreeKeyAIArgs) {
+			e.Suggestions = nil
+			e.withHint("%s is a per-worktree setting — add -w <target>", worktreeKeyAIArgs)
 		}
 		return e
 	}

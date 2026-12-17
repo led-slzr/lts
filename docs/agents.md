@@ -60,6 +60,7 @@ lts skill uninstall
 - **React, don't poll:** `lts watch --json` streams `worktree_added`, `worktree_removed`, `busy`, `idle` and `missing` events (`state_changed` with `--status`).
 - **Fleet view:** `lts status --all --json`.
 - **Hand results to the human:** `lts open <branch> --ide`.
+- **Hand a task to an AI session:** `lts open <branch> --ai --ai-args '<args>'` appends arguments to `AI_CLI_COMMAND` for that open, such as a session id and an initial prompt. Then pin the worktree to that conversation with `lts config set AI_CLI_ARGS -w <branch> --value '<args>'`, so every later open (the TUI included) continues it. Needs v3.3+.
 - **After merge:** `lts cleanup-merged --yes`.
 
 ## Human and agent in one workspace
