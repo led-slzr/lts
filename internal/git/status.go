@@ -3,6 +3,7 @@ package git
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 )
@@ -117,38 +118,36 @@ func worktreeStatus(wtPath, basisBranch string, si *SyncInfo) (WTStatus, string)
 		}
 	}
 
-	// Check merged/new
+	// Check merged/new. The local basis branch decides first (existing
+	// semantics); when it says "not merged" the remote-tracking basis
+	// (origin/<basis>) gets a turn too, because the local ref is usually
+	// stale: PRs merge on GitHub and only `git fetch` brings that in.
 	isMerged := false
 	isNew := false
 
 	if mainBranch != "" && currentBranch != mainBranch {
-		uniqueStr, _ := RunGit(wtPath, "rev-list", "--count", mainBranch+"..HEAD")
-		uniqueCommits, _ := strconv.Atoi(uniqueStr)
-
-		if uniqueCommits == 0 {
-			if syncStatus == "no remote" {
-				isNew = true
-			} else {
-				isMerged = true
-			}
-		} else {
-			// Check squash/rebase merge via git cherry
-			cherryOut, _ := RunGit(wtPath, "cherry", mainBranch, "HEAD")
-			unmergedCount := 0
-			for _, line := range strings.Split(cherryOut, "\n") {
-				if strings.HasPrefix(line, "+") {
-					unmergedCount++
+		mergedBase := ""
+		for _, base := range mergeBases(wtPath, mainBranch) {
+			unique, merged := mergedInto(wtPath, base)
+			if unique == 0 {
+				if syncStatus == "no remote" {
+					isNew = true
+				} else {
+					isMerged = true
 				}
+			} else {
+				isMerged = merged
 			}
-			if unmergedCount == 0 {
-				isMerged = true
+			if isNew || isMerged {
+				mergedBase = base
+				break
 			}
 		}
 		// Merged locally isn't enough: commits that exist only on the
 		// branch's remote (pushed by someone else, not pulled) are work a
 		// cleanup with --remote would destroy.
 		if isMerged && remoteRef != "" && behind > 0 {
-			if n, _ := strconv.Atoi(strings.TrimSpace(mustGit(wtPath, "rev-list", "--count", remoteRef, "^HEAD", "^"+mainBranch))); n > 0 {
+			if n, _ := strconv.Atoi(strings.TrimSpace(mustGit(wtPath, "rev-list", "--count", remoteRef, "^HEAD", "^"+mergedBase))); n > 0 {
 				isMerged = false
 			}
 		}
@@ -340,6 +339,75 @@ func AggregateStatus(statuses []WTStatus, texts []string) (WTStatus, string) {
 		return StatusMergedCleanable, "merged · cleanable"
 	}
 	return worstSt, worstText
+}
+
+// mergeBases lists the refs a branch is checked against for merged/new:
+// the local basis branch, then origin/<basis> when it exists and points
+// somewhere else (same commit = same answer, so it is skipped).
+func mergeBases(dir, mainBranch string) []string {
+	bases := []string{mainBranch}
+	remote := "origin/" + mainBranch
+	if !refExists(dir, "refs/remotes/"+remote) {
+		return bases
+	}
+	if out, err := RunGit(dir, "rev-parse", mainBranch, remote); err == nil {
+		if shas := strings.Fields(out); len(shas) == 2 && shas[0] == shas[1] {
+			return bases
+		}
+	}
+	return append(bases, remote)
+}
+
+// mergedInto reports how many commits HEAD has that base lacks, and, when
+// that is more than zero, whether their changes are in base anyway: every
+// commit cherry-picked / rebase-merged (git cherry), or the branch's whole
+// change squash-merged as one commit (squashMergedInto).
+func mergedInto(dir, base string) (unique int, merged bool) {
+	out, err := RunGit(dir, "rev-list", "--count", base+"..HEAD")
+	if err != nil {
+		return -1, false
+	}
+	unique, _ = strconv.Atoi(out)
+	if unique == 0 {
+		return 0, true
+	}
+	cherryOut, err := RunGit(dir, "cherry", base, "HEAD")
+	if err != nil {
+		return unique, false
+	}
+	if !strings.Contains("\n"+cherryOut, "\n+") {
+		return unique, true
+	}
+	// One commit: its patch IS the squash, so git cherry already answered.
+	return unique, unique > 1 && squashMergedInto(dir, base)
+}
+
+// squashMergedInto reports whether HEAD's whole change since it forked
+// from base was applied to base as one commit (a GitHub squash merge). It
+// builds a commit of HEAD's tree on the merge-base and asks git cherry
+// whether base has an equivalent patch. The probe commit is never
+// referenced, and fixed dates/identity make it the same object on every
+// call, so repeated status checks don't pile up loose objects.
+func squashMergedInto(dir, base string) bool {
+	mb, err := RunGit(dir, "merge-base", base, "HEAD")
+	if err != nil || mb == "" {
+		return false
+	}
+	trees, err := RunGit(dir, "rev-parse", "HEAD^{tree}", mb+"^{tree}")
+	if t := strings.Fields(trees); err != nil || len(t) != 2 || t[0] == t[1] {
+		return false // no net change: nothing to have been merged
+	}
+	cmd := exec.Command("git", "commit-tree", "HEAD^{tree}", "-p", mb, "-m", "lts squash-merge probe")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=lts", "GIT_AUTHOR_EMAIL=lts@localhost", "GIT_AUTHOR_DATE=1700000000 +0000",
+		"GIT_COMMITTER_NAME=lts", "GIT_COMMITTER_EMAIL=lts@localhost", "GIT_COMMITTER_DATE=1700000000 +0000")
+	probe, err := cmd.Output()
+	if err != nil {
+		return false
+	}
+	out, err := RunGit(dir, "cherry", base, strings.TrimSpace(string(probe)), mb)
+	return err == nil && strings.HasPrefix(out, "-")
 }
 
 func mustGit(dir string, args ...string) string {
