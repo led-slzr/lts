@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 type ClickUsage int
@@ -171,6 +172,28 @@ func userShell() string {
 	return "/bin/sh"
 }
 
+// runTypingScript runs an AppleScript that opens a tab and types into it. It
+// holds the typing lock and waits for osascript to finish, so a second launch
+// (another LTS process a moment later) cannot type into the same tab.
+func runTypingScript(script string) error {
+	unlock, err := lockTyping()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	out, err := exec.Command("osascript", "-e", script).CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		return fmt.Errorf("opening the terminal tab failed: %s", msg)
+	}
+	// let the terminal take the last keystroke before the next launch opens a tab
+	time.Sleep(300 * time.Millisecond)
+	return nil
+}
+
 // openTerminalWithCommand opens a new window/tab of the configured terminal
 // at path. With an empty command it's a plain interactive shell; otherwise
 // the command runs in the user's login shell and the window lives as long as
@@ -206,8 +229,7 @@ func openTerminalWithCommand(path, terminal, command string) error {
 					key code 36
 				end tell
 			end tell`, typedAS)
-			cmd := exec.Command("osascript", "-e", script)
-			return cmd.Start()
+			return runTypingScript(script)
 		}
 		args := []string{fmt.Sprintf("--working-directory=%s", path)}
 		if command != "" {
@@ -225,8 +247,7 @@ func openTerminalWithCommand(path, terminal, command string) error {
 				end tell
 			end tell
 		end tell`, typedAS)
-		cmd := exec.Command("osascript", "-e", script)
-		return cmd.Start()
+		return runTypingScript(script)
 
 	case "wezterm":
 		args := []string{"start", "--cwd", path}
@@ -257,8 +278,7 @@ func openTerminalWithCommand(path, terminal, command string) error {
 				delay 0.2
 				do script "%s" in front window
 			end tell`, typedAS)
-			cmd := exec.Command("osascript", "-e", script)
-			return cmd.Start()
+			return runTypingScript(script)
 		}
 		args := []string{}
 		if command != "" {
